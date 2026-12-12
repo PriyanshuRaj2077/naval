@@ -1,0 +1,6 @@
+# Copy this file to .dev.vars for local development with `wrangler dev`.
+# Never commit .dev.vars or real secrets/IDs to the repository.
+
+TELEGRAM_BOT_TOKEN=replace-with-your-telegram-bot-token
+TELEGRAM_SECRET_TOKEN=replace-with-a-random-webhook-secret-token
+ALLOWED_CHAT_ID=replace-with-your-numeric-telegram-chat-id
