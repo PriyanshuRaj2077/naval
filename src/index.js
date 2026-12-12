@@ -1,3 +1,4 @@
+import { handleCommand } from "./commands.js";
 import { sendChatAction, sendMessage } from "./telegram.js";
 
 const SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
@@ -48,9 +49,20 @@ async function timingSafeEqual(provided, expected) {
 async function handleMessage(env, chatId, text) {
   try {
     await sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId, "typing");
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, `Naval online. Received: ${text}`);
+
+    const trimmed = text.trim();
+    const reply = trimmed.startsWith("/")
+      ? await handleCommand(env, trimmed)
+      : `Naval online. Received: ${text}`;
+
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, reply);
   } catch (error) {
     console.error("Failed to process Telegram message:", error instanceof Error ? error.message : String(error));
+    try {
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "Something went wrong processing that message.");
+    } catch {
+      // Ignore secondary send errors in background handler.
+    }
   }
 }
 

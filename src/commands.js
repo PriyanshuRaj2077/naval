@@ -1,0 +1,198 @@
+import {
+  appendLearnedRule,
+  appendLog,
+  clearChatHistory,
+  deleteLearnedRule,
+  getGoal10,
+  getGoal5,
+  getLearnedRules,
+  getLogs,
+  getMeContext,
+  setGoal10,
+  setGoal5,
+  setMeContext,
+} from "./storage.js";
+
+const HELP_TEXT = [
+  "Naval Bot Commands:",
+  "",
+  "Goals:",
+  "/setgoal5 <text> - Save your 5-year goals",
+  "/goal5 - Show your saved 5-year goals",
+  "/setgoal10 <text> - Save your 10-year goals",
+  "/goal10 - Show your saved 10-year goals",
+  "/goals - Show both 5-year and 10-year goals",
+  "",
+  "Personal Context:",
+  "/setme <text> - Save your context, current focus, and blind spots",
+  "/me - Show your saved personal context",
+  "",
+  "Logs:",
+  "/log <note> - Append a dated log entry (IST)",
+  "/logs - Show the 10 most recent log entries",
+  "",
+  "Learned Rules:",
+  "/learn <principle> - Save a podcast or book takeaway",
+  "/rules - List all saved rules (1-based)",
+  "/delrule <number> - Delete a rule by its /rules number",
+  "",
+  "Session:",
+  "/reset - Clear chat history only (keeps goals, context, logs, and rules)",
+  "/help - Show this command list",
+].join("\n");
+
+function parseCommand(text) {
+  const trimmed = String(text ?? "").trim();
+  const match = trimmed.match(/^\/([a-zA-Z0-9_]+)(?:@[a-zA-Z0-9_]+)?(?:\s+([\s\S]*))?$/);
+  if (!match) {
+    return null;
+  }
+
+  return {
+    name: match[1].toLowerCase(),
+    args: (match[2] ?? "").trim(),
+  };
+}
+
+function formatGoalSection(label, record, setHint) {
+  if (!record) {
+    return `${label}:\nNot set yet. Use ${setHint}`;
+  }
+  return `${label} (updated ${record.updatedAt}):\n${record.text}`;
+}
+
+/**
+ * Handles deterministic slash commands before any AI routing.
+ *
+ * @param {Record<string, any>} env
+ * @param {string} text
+ * @returns {Promise<string>}
+ */
+export async function handleCommand(env, text) {
+  const parsed = parseCommand(text);
+  if (!parsed) {
+    return "Invalid command format. Send /help to see available commands.";
+  }
+
+  const kv = env.MENTOR_KV;
+  const { name, args } = parsed;
+
+  switch (name) {
+    case "setgoal5": {
+      if (!args) {
+        return "Usage: /setgoal5 <your 5-year goals>";
+      }
+      const saved = await setGoal5(kv, args);
+      return `Saved 5-year goals (${saved.updatedAt}).\n\n${saved.text}`;
+    }
+
+    case "goal5": {
+      const goal = await getGoal5(kv);
+      if (!goal) {
+        return "No 5-year goals saved yet. Set them with /setgoal5 <text>.";
+      }
+      return `5-Year Goals (updated ${goal.updatedAt}):\n\n${goal.text}`;
+    }
+
+    case "setgoal10": {
+      if (!args) {
+        return "Usage: /setgoal10 <your 10-year goals>";
+      }
+      const saved = await setGoal10(kv, args);
+      return `Saved 10-year goals (${saved.updatedAt}).\n\n${saved.text}`;
+    }
+
+    case "goal10": {
+      const goal = await getGoal10(kv);
+      if (!goal) {
+        return "No 10-year goals saved yet. Set them with /setgoal10 <text>.";
+      }
+      return `10-Year Goals (updated ${goal.updatedAt}):\n\n${goal.text}`;
+    }
+
+    case "goals": {
+      const [goal5, goal10] = await Promise.all([getGoal5(kv), getGoal10(kv)]);
+      return [
+        formatGoalSection("5-Year Goals", goal5, "/setgoal5 <text>"),
+        "",
+        formatGoalSection("10-Year Goals", goal10, "/setgoal10 <text>"),
+      ].join("\n");
+    }
+
+    case "setme": {
+      if (!args) {
+        return "Usage: /setme <your personal context, current focus, blind spots>";
+      }
+      const saved = await setMeContext(kv, args);
+      return `Saved personal context (${saved.updatedAt}).\n\n${saved.text}`;
+    }
+
+    case "me": {
+      const me = await getMeContext(kv);
+      if (!me) {
+        return "No personal context saved yet. Set it with /setme <text>.";
+      }
+      return `Personal Context (updated ${me.updatedAt}):\n\n${me.text}`;
+    }
+
+    case "log": {
+      if (!args) {
+        return "Usage: /log <note>";
+      }
+      const { entry, total } = await appendLog(kv, args);
+      return `Logged (${entry.timestamp}) [total stored: ${total}]:\n${entry.text}`;
+    }
+
+    case "logs": {
+      const logs = await getLogs(kv);
+      if (logs.length === 0) {
+        return "No log entries yet. Add one with /log <note>.";
+      }
+      const recent = logs.slice(-10).reverse();
+      const lines = recent.map((entry, idx) => `${idx + 1}. [${entry.timestamp}] ${entry.text}`);
+      return `Recent Logs (latest ${recent.length} of ${logs.length}):\n\n${lines.join("\n")}`;
+    }
+
+    case "learn": {
+      if (!args) {
+        return "Usage: /learn <principle or takeaway>";
+      }
+      const { entry, total } = await appendLearnedRule(kv, args);
+      return `Saved rule #${total} (${entry.timestamp}):\n${entry.text}`;
+    }
+
+    case "rules": {
+      const rules = await getLearnedRules(kv);
+      if (rules.length === 0) {
+        return "No learned rules saved yet. Add one with /learn <principle>.";
+      }
+      const lines = rules.map((rule, idx) => `${idx + 1}. ${rule.text} (${rule.timestamp})`);
+      return `Learned Rules (${rules.length}):\n\n${lines.join("\n")}`;
+    }
+
+    case "delrule": {
+      if (!/^\d+$/.test(args)) {
+        return "Usage: /delrule <number> (use /rules to see rule numbers).";
+      }
+      const ruleNumber = Number(args);
+      const result = await deleteLearnedRule(kv, ruleNumber);
+      if (!result) {
+        return `Rule #${ruleNumber} not found. Use /rules to check valid numbers.`;
+      }
+      return `Deleted rule #${ruleNumber}: "${result.removed.text}". Remaining rules: ${result.remaining}.`;
+    }
+
+    case "reset": {
+      await clearChatHistory(kv);
+      return "Chat history cleared. Goals, personal context, logs, and learned rules were kept intact.";
+    }
+
+    case "help": {
+      return HELP_TEXT;
+    }
+
+    default: {
+      return `Unknown command: /${name}. Send /help to see available commands.`;
+    }
+  }
+}
