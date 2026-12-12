@@ -2,6 +2,9 @@
   "name": "naval",
   "main": "src/index.js",
   "compatibility_date": "2025-01-01",
+  "vars": {
+    "LLM_MODEL": "gemini-4-hydrogen"
+  },
   // Copy this file to wrangler.jsonc (gitignored) and replace the placeholder ID.
   // Create a KV namespace with: npx wrangler kv namespace create MENTOR_KV
   "kv_namespaces": [

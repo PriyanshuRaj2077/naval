@@ -1,3 +1,5 @@
+import { generateReply } from "./llm.js";
+import { buildSystemPrompt } from "./prompt.js";
 import {
   appendLearnedRule,
   appendLog,
@@ -22,6 +24,8 @@ const HELP_TEXT = [
   "/setgoal10 <text> - Save your 10-year goals",
   "/goal10 - Show your saved 10-year goals",
   "/goals - Show both 5-year and 10-year goals",
+  "/review5 - Blunt Naval alignment check against your 5-year goals",
+  "/review10 - Blunt Naval alignment check against your 10-year goals",
   "",
   "Personal Context:",
   "/setme <text> - Save your context, current focus, and blind spots",
@@ -59,6 +63,36 @@ function formatGoalSection(label, record, setHint) {
     return `${label}:\nNot set yet. Use ${setHint}`;
   }
   return `${label} (updated ${record.updatedAt}):\n${record.text}`;
+}
+
+async function runGoalReview(env, horizon) {
+  const kv = env.MENTOR_KV;
+  const isFiveYear = horizon === 5;
+  const [meContext, goal, recentLogs, learnedRules] = await Promise.all([
+    getMeContext(kv),
+    isFiveYear ? getGoal5(kv) : getGoal10(kv),
+    getLogs(kv),
+    getLearnedRules(kv),
+  ]);
+
+  if (!goal) {
+    return `No ${horizon}-year goals saved yet. Set them with /setgoal${horizon} <text> first.`;
+  }
+
+  const systemPrompt = buildSystemPrompt({
+    meContext,
+    ...(isFiveYear ? { goal5: goal } : { goal10: goal }),
+    recentLogs,
+    learnedRules,
+  });
+
+  const userMessage = `Run a blunt Naval alignment check on my ${horizon}-year goals against my personal context, recent logs, and saved learned rules. Call out where my actions, leverage, or blind spots contradict my ${horizon}-year goal, identify busywork or status games to drop, and end with 1-2 piercing questions.`;
+
+  return generateReply(env, {
+    systemPrompt,
+    chatHistory: [],
+    userMessage,
+  });
 }
 
 /**
@@ -117,6 +151,14 @@ export async function handleCommand(env, text) {
         "",
         formatGoalSection("10-Year Goals", goal10, "/setgoal10 <text>"),
       ].join("\n");
+    }
+
+    case "review5": {
+      return runGoalReview(env, 5);
+    }
+
+    case "review10": {
+      return runGoalReview(env, 10);
     }
 
     case "setme": {

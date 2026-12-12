@@ -1,4 +1,16 @@
 import { handleCommand } from "./commands.js";
+import { generateReply } from "./llm.js";
+import { buildSystemPrompt } from "./prompt.js";
+import {
+  appendChatHistory,
+  formatIstTimestamp,
+  getChatHistory,
+  getGoal10,
+  getGoal5,
+  getLearnedRules,
+  getLogs,
+  getMeContext,
+} from "./storage.js";
 import { sendChatAction, sendMessage } from "./telegram.js";
 
 const SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
@@ -38,10 +50,47 @@ async function timingSafeEqual(provided, expected) {
   return diff === 0;
 }
 
+async function handleChatMessage(env, chatId, userMessage) {
+  const [meContext, goal5, goal10, recentLogs, learnedRules, chatHistory] = await Promise.all([
+    getMeContext(env.MENTOR_KV),
+    getGoal5(env.MENTOR_KV),
+    getGoal10(env.MENTOR_KV),
+    getLogs(env.MENTOR_KV),
+    getLearnedRules(env.MENTOR_KV),
+    getChatHistory(env.MENTOR_KV),
+  ]);
+
+  const systemPrompt = buildSystemPrompt({
+    meContext,
+    goal5,
+    goal10,
+    recentLogs,
+    learnedRules,
+  });
+
+  const reply = await generateReply(env, {
+    systemPrompt,
+    chatHistory,
+    userMessage,
+  });
+
+  await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, reply);
+
+  await appendChatHistory(
+    env.MENTOR_KV,
+    {
+      user: userMessage,
+      assistant: reply,
+      timestamp: formatIstTimestamp(),
+    },
+    chatHistory,
+  );
+}
+
 /**
  * Processes an authorized Telegram text message asynchronously after returning 200 OK.
  *
- * @param {Record<string, unknown>} env
+ * @param {Record<string, any>} env
  * @param {string} chatId
  * @param {string} text
  * @returns {Promise<void>}
@@ -51,15 +100,18 @@ async function handleMessage(env, chatId, text) {
     await sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId, "typing");
 
     const trimmed = text.trim();
-    const reply = trimmed.startsWith("/")
-      ? await handleCommand(env, trimmed)
-      : `Naval online. Received: ${text}`;
+    if (trimmed.startsWith("/")) {
+      const reply = await handleCommand(env, trimmed);
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, reply);
+      return;
+    }
 
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, reply);
+    await handleChatMessage(env, chatId, trimmed);
   } catch (error) {
     console.error("Failed to process Telegram message:", error instanceof Error ? error.message : String(error));
+    const userMessage = error?.userMessage || "Something went wrong processing that message.";
     try {
-      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "Something went wrong processing that message.");
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, userMessage);
     } catch {
       // Ignore secondary send errors in background handler.
     }

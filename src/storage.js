@@ -153,8 +153,8 @@ export async function getChatHistory(kv) {
   return Array.isArray(history) ? history : [];
 }
 
-export async function appendChatHistory(kv, turn) {
-  const history = await getChatHistory(kv);
+export async function appendChatHistory(kv, turn, existingHistory = null) {
+  const history = Array.isArray(existingHistory) ? existingHistory : await getChatHistory(kv);
   const updated = [...history, turn].slice(-MAX_CHAT_HISTORY);
   await writeJson(kv, KV_KEYS.CHAT_HISTORY, updated);
   return updated;
