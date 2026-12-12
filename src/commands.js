@@ -1,10 +1,11 @@
-import { generateReply } from "./llm.js";
+import { DEFAULT_LLM_MODEL, generateReply } from "./llm.js";
 import { buildSystemPrompt } from "./prompt.js";
 import {
   appendLearnedRule,
   appendLog,
   clearChatHistory,
   deleteLearnedRule,
+  getChatHistory,
   getGoal10,
   getGoal5,
   getLearnedRules,
@@ -41,6 +42,7 @@ const HELP_TEXT = [
   "/delrule <number> - Delete a rule by its /rules number",
   "",
   "Session:",
+  "/status - Show KV storage counts and active LLM model",
   "/reset - Clear chat history only (keeps goals, context, logs, and rules)",
   "/help - Show this command list",
 ].join("\n");
@@ -222,6 +224,32 @@ export async function handleCommand(env, text) {
         return `Rule #${ruleNumber} not found. Use /rules to check valid numbers.`;
       }
       return `Deleted rule #${ruleNumber}: "${result.removed.text}". Remaining rules: ${result.remaining}.`;
+    }
+
+    case "status": {
+      const [goal5, goal10, meContext, logs, learnedRules, chatHistory] = await Promise.all([
+        getGoal5(kv),
+        getGoal10(kv),
+        getMeContext(kv),
+        getLogs(kv),
+        getLearnedRules(kv),
+        getChatHistory(kv),
+      ]);
+
+      const activeModel =
+        (typeof env?.LLM_MODEL === "string" && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL;
+
+      return [
+        "Naval Bot Status:",
+        "",
+        `- goal_5: ${goal5 ? `Populated (updated ${goal5.updatedAt})` : "Not set"}`,
+        `- goal_10: ${goal10 ? `Populated (updated ${goal10.updatedAt})` : "Not set"}`,
+        `- me_context: ${meContext ? `Populated (updated ${meContext.updatedAt})` : "Not set"}`,
+        `- logs: ${logs.length} / 100`,
+        `- learned_rules: ${learnedRules.length} / 100`,
+        `- chat_history: ${chatHistory.length} / 10 turns`,
+        `- LLM_MODEL: ${activeModel}`,
+      ].join("\n");
     }
 
     case "reset": {

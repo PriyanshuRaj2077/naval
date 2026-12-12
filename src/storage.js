@@ -206,3 +206,14 @@ export async function clearChatHistory(kv) {
   const store = assertKv(kv);
   await store.delete(KV_KEYS.CHAT_HISTORY);
 }
+
+export async function isUpdateSeen(kv, updateId) {
+  const store = assertKv(kv);
+  const existing = await store.get(`seen_${updateId}`);
+  return existing !== null;
+}
+
+export async function markUpdateSeen(kv, updateId) {
+  const store = assertKv(kv);
+  await store.put(`seen_${updateId}`, "1", { expirationTtl: 300 });
+}

@@ -1,5 +1,5 @@
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_LLM_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_LLM_MODEL = "gemini-4-hydrogen";
 const DEFAULT_TIMEOUT_MS = 25000;
 
 export class LlmError extends Error {

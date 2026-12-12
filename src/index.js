@@ -11,6 +11,8 @@ import {
   getLearnedRules,
   getLogs,
   getMeContext,
+  isUpdateSeen,
+  markUpdateSeen,
 } from "./storage.js";
 import { sendChatAction, sendMessage } from "./telegram.js";
 
@@ -217,11 +219,20 @@ export default {
       return new Response("OK", { status: 200 });
     }
 
-    if (typeof message?.text !== "string" || message.text.length === 0) {
+    const text = typeof message?.text === "string" ? message.text.trim() : "";
+    if (!text) {
       return new Response("OK", { status: 200 });
     }
 
-    ctx.waitUntil(handleMessage(env, chatId, message.text));
+    if (env.MENTOR_KV && update?.update_id != null) {
+      const seen = await isUpdateSeen(env.MENTOR_KV, update.update_id);
+      if (seen) {
+        return new Response("OK", { status: 200 });
+      }
+      await markUpdateSeen(env.MENTOR_KV, update.update_id);
+    }
+
+    ctx.waitUntil(handleMessage(env, chatId, text));
     return new Response("OK", { status: 200 });
   },
 
