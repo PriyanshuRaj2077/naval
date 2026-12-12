@@ -10,6 +10,7 @@ export const KV_KEYS = Object.freeze({
 const MAX_LOGS = 100;
 const MAX_LEARNED_RULES = 100;
 const MAX_CHAT_HISTORY = 10;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
  * Formats a Date as an IST timestamp string (e.g. "2026-12-12 16:55 IST").
@@ -78,13 +79,54 @@ async function setTimestampedText(kv, key, text) {
 async function appendCappedEntry(kv, key, text, maxEntries) {
   const existing = await readJson(kv, key, []);
   const list = Array.isArray(existing) ? existing : [];
+  const now = new Date();
   const entry = {
     text,
-    timestamp: formatIstTimestamp(),
+    timestamp: formatIstTimestamp(now),
+    createdAt: now.getTime(),
   };
   const updated = [...list, entry].slice(-maxEntries);
   await writeJson(kv, key, updated);
   return { entry, total: updated.length };
+}
+
+function parseEntryTimeMs(entry) {
+  if (typeof entry?.createdAt === "number" && Number.isFinite(entry.createdAt)) {
+    return entry.createdAt;
+  }
+
+  if (typeof entry?.timestamp !== "string") {
+    return null;
+  }
+
+  const match = entry.timestamp.trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s+IST$/);
+  if (!match) {
+    return null;
+  }
+
+  const [, year, month, day, hour, minute] = match;
+  const parsed = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:00+05:30`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Filters log entries to those recorded within the past `days` days relative to `referenceMs`.
+ *
+ * @param {Array<{ text?: string, timestamp?: string, createdAt?: number }>} logs
+ * @param {number} [days]
+ * @param {number} [referenceMs]
+ * @returns {Array<{ text?: string, timestamp?: string, createdAt?: number }>}
+ */
+export function filterLogsLastDays(logs, days = 7, referenceMs = Date.now()) {
+  if (!Array.isArray(logs) || logs.length === 0) {
+    return [];
+  }
+
+  const cutoffMs = referenceMs - days * MS_PER_DAY;
+  return logs.filter((entry) => {
+    const entryMs = parseEntryTimeMs(entry);
+    return entryMs !== null && entryMs >= cutoffMs && entryMs <= referenceMs + 60_000;
+  });
 }
 
 export async function getGoal5(kv) {

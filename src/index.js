@@ -3,6 +3,7 @@ import { generateReply } from "./llm.js";
 import { buildSystemPrompt } from "./prompt.js";
 import {
   appendChatHistory,
+  filterLogsLastDays,
   formatIstTimestamp,
   getChatHistory,
   getGoal10,
@@ -118,6 +119,69 @@ async function handleMessage(env, chatId, text) {
   }
 }
 
+async function runWeeklyAudit(event, env) {
+  const chatId = env.ALLOWED_CHAT_ID != null ? String(env.ALLOWED_CHAT_ID).trim() : "";
+  if (!chatId || !env.TELEGRAM_BOT_TOKEN) {
+    console.error("Weekly audit skipped: ALLOWED_CHAT_ID or TELEGRAM_BOT_TOKEN is missing.");
+    return;
+  }
+
+  try {
+    const referenceMs =
+      typeof event?.scheduledTime === "number" && Number.isFinite(event.scheduledTime)
+        ? event.scheduledTime
+        : Date.now();
+
+    const [meContext, goal5, goal10, learnedRules, allLogs] = await Promise.all([
+      getMeContext(env.MENTOR_KV),
+      getGoal5(env.MENTOR_KV),
+      getGoal10(env.MENTOR_KV),
+      getLearnedRules(env.MENTOR_KV),
+      getLogs(env.MENTOR_KV),
+    ]);
+
+    const weeklyLogs = filterLogsLastDays(allLogs, 7, referenceMs);
+    const formattedWeeklyLogs =
+      weeklyLogs.length > 0
+        ? weeklyLogs.map((entry, idx) => `${idx + 1}. [${entry.timestamp}] ${entry.text}`).join("\n")
+        : "No logs recorded in the past 7 days.";
+
+    const systemPrompt = buildSystemPrompt({
+      meContext,
+      goal5,
+      goal10,
+      recentLogs: weeklyLogs,
+      learnedRules,
+    });
+
+    const userMessage = [
+      `Run my weekly Sunday Naval audit (as of ${formatIstTimestamp(new Date(referenceMs))}).`,
+      "",
+      "Logs from the past 7 days:",
+      formattedWeeklyLogs,
+      "",
+      "Compare my stated 5-year and 10-year goals against my actual logged actions over the last 7 days. Call out any status games, ego defense, avoidance, or low-leverage busywork, and end with 3 blunt questions for next week.",
+    ].join("\n");
+
+    const audit = await generateReply(env, {
+      systemPrompt,
+      chatHistory: [],
+      userMessage,
+    });
+
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, audit);
+  } catch (error) {
+    console.error("Failed to run weekly Naval audit:", error instanceof Error ? error.message : String(error));
+    if (error?.userMessage) {
+      try {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, `Weekly audit error: ${error.userMessage}`);
+      } catch {
+        // Ignore secondary send errors in scheduled handler.
+      }
+    }
+  }
+}
+
 export default {
   /**
    * Cloudflare Worker fetch handler for Telegram webhook updates.
@@ -159,5 +223,16 @@ export default {
 
     ctx.waitUntil(handleMessage(env, chatId, message.text));
     return new Response("OK", { status: 200 });
+  },
+
+  /**
+   * Cloudflare Worker Cron Trigger handler for the Sunday 8:00 PM IST weekly Naval audit.
+   *
+   * @param {{ cron?: string, scheduledTime?: number }} event
+   * @param {Record<string, any>} env
+   * @param {{ waitUntil: (promise: Promise<unknown>) => void }} ctx
+   */
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runWeeklyAudit(event, env));
   },
 };
