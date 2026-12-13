@@ -1,94 +1,101 @@
-# Naval — Private Single-User AI Mentor on Cloudflare Workers
+![Naval — Personal Mentor Bot](assets/hero.svg)
 
-> **Disclaimer:** This is an unofficial personal mentor bot built from original plain-language summaries of Naval Ravikant's public ideas; no copyrighted books, transcripts, or verbatim quotes are included.
+## Purpose & Disclaimer
 
-A zero-dependency, single-user Telegram mentor bot running on Cloudflare Workers (free tier) using plain JavaScript ES modules, Cloudflare KV for persistent personal memory, the Gemini REST API via native `fetch()`, and a weekly Sunday Cron audit.
+This is a personal, non-commercial, educational project built solely for self-use and learning serverless LLM systems. It is not for sale, not a commercial product, and not affiliated with or endorsed by Naval Ravikant. It contains zero verbatim book text, podcast transcripts, or copyrighted material—only original paraphrased mental models and reasoning rules written in plain language.
 
-## Architecture
+## How It Works & Architecture
 
-```mermaid
-flowchart LR
-    TG["Telegram Bot API (Webhook + Secret Token)"] -->|"POST /"| W["Cloudflare Worker (src/index.js)"]
-    W -->|"Dedupe + State"| KV["Cloudflare KV (MENTOR_KV)"]
-    W -->|"Slash Commands"| CMD["Deterministic Router (src/commands.js)"]
-    W -->|"Mentor Prompt + Playbook"| LLM["Gemini REST API (src/llm.js)"]
-    CRON["Cron Trigger (30 14 * * SUN / 8 PM IST)"] -->|"Weekly Audit"| W
-    CMD -->|"Reply (HTML + 4000-char chunks)"| TG
-    LLM -->|"Reply"| TG
+Incoming Telegram messages hit a Cloudflare Worker webhook. Slash commands are handled deterministically against Cloudflare KV (`MENTOR_KV`), while normal messages load your stored goals, personal context, recent logs, learned rules, and rolling chat history in parallel and send them to the Gemini REST API via native `fetch()` (zero npm dependencies). A weekly Cron Trigger (`30 14 * * SUN`, 20:00 IST) proactively audits the past 7 days of logged actions against your stated goals.
+
+```text
+Telegram Bot API (Webhook + Secret Header)
+        |
+        v  POST /
+Cloudflare Worker (src/index.js)
+  |-- Slash commands (/) ----------> src/commands.js ----+
+  |-- Normal messages -------------> src/prompt.js       |
+  |                                    + src/llm.js ---->|---> Gemini REST API
+  |-- Cron (30 14 * * SUN / 20:00 IST) -> Weekly Audit --+
+        |
+        v
+Cloudflare KV (MENTOR_KV: goals, me_context, logs, learned_rules, chat_history, seen_<id>)
 ```
 
-- **[src/index.js](src/index.js)**: Verifies `X-Telegram-Bot-Api-Secret-Token` in constant time, restricts access to `ALLOWED_CHAT_ID`, deduplicates retries via `seen_<update_id>` (`expirationTtl: 300`), responds `200 OK` immediately using `ctx.waitUntil()`, and exposes the Sunday `scheduled()` weekly audit handler.
-- **[src/telegram.js](src/telegram.js)**: Wraps Telegram `sendMessage` (HTML escaping + automatic 4000-character chunking) and `sendChatAction("typing")`.
-- **[src/storage.js](src/storage.js)**: Manages `MENTOR_KV` keys (`goal_5`, `goal_10`, `me_context`, `logs`, `learned_rules`, `chat_history`, and `seen_<update_id>`) with IST (`Asia/Kolkata`) timestamps and retention caps.
-- **[src/commands.js](src/commands.js)**: Routes deterministic slash commands plus LLM-powered `/review5` and `/review10` alignment checks.
-- **[src/playbook.js](src/playbook.js) & [src/prompt.js](src/prompt.js)**: Original plain-language mental models operating manual combined with anti-sycophancy, anti-hallucination, and ground-truth context injection.
-- **[src/llm.js](src/llm.js)**: Lightweight `fetch()` client for `generativelanguage.googleapis.com/v1beta/models/${model}:generateContent` with `LLM_MODEL` config override and clean `429`/timeout error handling.
+## Commands
 
-## Setup Guide
-
-### 1. Create Your Telegram Bot & Lock Down Group Invites
-1. Message `@BotFather` on Telegram and run `/newbot` to obtain your `TELEGRAM_BOT_TOKEN`.
-2. Immediately run `/setjoingroups` in `@BotFather`, select your bot, and choose **Disable** so nobody can add your private mentor bot to group chats.
-3. Find your numeric Telegram `chat.id` (for example via `@userinfobot` or a temporary `getUpdates` check) to use as `ALLOWED_CHAT_ID`.
-4. Generate a random webhook secret containing only `A-Z`, `a-z`, `0-9`, `_`, and `-` (`1–256` chars) for `TELEGRAM_SECRET_TOKEN`.
-
-### 2. Clone & Configure Wrangler + `MENTOR_KV`
-```bash
-git clone https://github.com/<YOUR_GITHUB_USERNAME>/naval.git
-cd naval
-cp wrangler.example.jsonc wrangler.jsonc
-npx wrangler kv namespace create MENTOR_KV
-```
-Copy the returned namespace `id` into your gitignored `wrangler.jsonc` under `kv_namespaces`. Adjust `"LLM_MODEL"` under `"vars"` in `wrangler.jsonc` if you want a different Gemini model (defaults to `"gemini-4-hydrogen"`).
-
-For local development with `wrangler dev`, copy `.dev.vars.example` to `.dev.vars` and fill in your local values.
-
-### 3. Upload Worker Secrets
-```bash
-npx wrangler secret put TELEGRAM_BOT_TOKEN
-npx wrangler secret put TELEGRAM_SECRET_TOKEN
-npx wrangler secret put ALLOWED_CHAT_ID
-npx wrangler secret put LLM_API_KEY
-```
-
-### 4. Deploy & Register the Telegram Webhook
-```bash
-npx wrangler deploy
-```
-
-Register your webhook with `secret_token` and `drop_pending_updates: true`:
-```bash
-curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "https://<YOUR_WORKER_NAME>.<YOUR_SUBDOMAIN>.workers.dev",
-    "secret_token": "<TELEGRAM_SECRET_TOKEN>",
-    "drop_pending_updates": true
-  }'
-```
-
-### 5. Expand Your Mental Models
-- **Runtime takeaways:** Send `/learn <principle>` directly in Telegram to save insights from podcasts, essays, or books into `MENTOR_KV` (injected into every mentor reply and review).
-- **Core playbook edits:** Edit `NAVAL_PLAYBOOK` in [src/playbook.js](src/playbook.js) using original plain-language summaries and redeploy with `npx wrangler deploy`.
-
-## Slash Command Reference
-
-| Command | Description |
+| Command | Behavior |
 | --- | --- |
-| `/setgoal5 <text>` | Save your 5-year goals (`goal_5`) with an IST timestamp |
-| `/goal5` | Print your saved 5-year goals |
-| `/setgoal10 <text>` | Save your 10-year goals (`goal_10`) with an IST timestamp |
-| `/goal10` | Print your saved 10-year goals |
-| `/goals` | Print a summary of both 5-year and 10-year goals |
-| `/review5` | Run a blunt Naval alignment check against `goal_5` |
-| `/review10` | Run a blunt Naval alignment check against `goal_10` |
-| `/setme <text>` | Save personal context, current focus, and blind spots (`me_context`) |
-| `/me` | Print your saved personal context |
-| `/log <note>` | Append a dated IST log entry (capped at latest 100) |
-| `/logs` | Print the 10 most recent log entries |
-| `/learn <principle>` | Save a podcast/book takeaway to `learned_rules` (capped at latest 100) |
-| `/rules` | List all saved `learned_rules` with 1-based numbering |
-| `/delrule <number>` | Delete a specific rule by its `/rules` number |
-| `/status` | Check `MENTOR_KV` state, entry counts, active turns, and `LLM_MODEL` |
-| `/reset` | Clear `chat_history` only (keeps goals, context, logs, and rules) |
-| `/help` | List all available slash commands |
+| `/setgoal5 <text>` | Saves 5-year goals (`goal_5`) with an IST timestamp. |
+| `/goal5` | Prints your saved 5-year goals. |
+| `/setgoal10 <text>` | Saves 10-year goals (`goal_10`) with an IST timestamp. |
+| `/goal10` | Prints your saved 10-year goals. |
+| `/goals` | Prints a summary of both 5-year and 10-year goals. |
+| `/review5` | Runs a Gemini alignment check against `goal_5`, `me_context`, `learned_rules`, and recent `logs`. |
+| `/review10` | Runs a Gemini alignment check against `goal_10`, `me_context`, `learned_rules`, and recent `logs`. |
+| `/setme <text>` | Saves personal context, current focus, and blind spots (`me_context`). |
+| `/me` | Prints your saved personal context. |
+| `/log <note>` | Appends a dated IST entry to `logs` (capped at the latest 100 entries). |
+| `/logs` | Prints the 10 most recent entries from `logs`. |
+| `/learn <principle>` | Appends a takeaway to `learned_rules` (capped at the latest 100 entries). |
+| `/rules` | Lists all saved `learned_rules` with 1-based numbering. |
+| `/delrule <number>` | Removes a rule by its 1-based `/rules` number. |
+| `/status` | Reports `goal_5`, `goal_10`, and `me_context` status, `logs`/`learned_rules`/`chat_history` counts, and active `LLM_MODEL`. |
+| `/reset` | Clears only `chat_history`; keeps goals, personal context, logs, and learned rules intact. |
+| `/help` | Lists all available commands. |
+
+## Repository Structure
+
+- `assets/hero.svg` — Self-contained editorial SVG banner.
+- `src/index.js` — Cloudflare Worker `fetch()` webhook handler and `scheduled()` weekly Sunday audit handler.
+- `src/commands.js` — Deterministic slash-command router plus `/review5`, `/review10`, and `/status`.
+- `src/llm.js` — Native `fetch()` Gemini REST API client (`v1beta` `generateContent`) with `LLM_MODEL` override and error handling.
+- `src/playbook.js` — Original plain-language mental models operating manual (`NAVAL_PLAYBOOK`).
+- `src/prompt.js` — Dynamic system prompt builder combining `NAVAL_PLAYBOOK`, anti-sycophancy/anti-hallucination rules, and KV ground truth.
+- `src/storage.js` — `MENTOR_KV` helpers, IST (`Asia/Kolkata`) formatting, 7-day log filtering, retention caps, and webhook deduplication keys.
+- `src/telegram.js` — Telegram `sendMessage` (HTML escaping and 4000-character chunking) and `sendChatAction` helpers.
+- `wrangler.example.jsonc` — Template Wrangler configuration with a placeholder `MENTOR_KV` namespace ID and Sunday cron trigger.
+- `wrangler.jsonc` — Deployment Wrangler configuration (stores only the `MENTOR_KV` namespace ID, cron trigger, and non-secret `LLM_MODEL` var).
+- `.dev.vars.example` — Template environment variables for local `wrangler dev`.
+- `.gitignore` — Excludes `.dev.vars`, `.wrangler/`, `node_modules/`, and `corpus/`.
+- `LICENSE` — Repository license.
+
+## Self-Hosting Guide
+
+1. **Create a Telegram bot:** Message `@BotFather`, run `/newbot` to get `TELEGRAM_BOT_TOKEN`, and run `/setjoingroups` -> `Disable` to block group invites. Look up your numeric user chat ID for `ALLOWED_CHAT_ID`, and generate a random webhook token (`A-Z`, `a-z`, `0-9`, `_`, `-`) for `TELEGRAM_SECRET_TOKEN`.
+2. **Create the KV namespace and configure Wrangler:**
+   ```bash
+   cp wrangler.example.jsonc wrangler.jsonc
+   npx wrangler kv namespace create MENTOR_KV
+   ```
+   Put the returned namespace `id` into `wrangler.jsonc` under `kv_namespaces`. Set `"LLM_MODEL"` under `"vars"` if you want to override the default `"gemini-4-hydrogen"`. For local testing with `wrangler dev`, copy `.dev.vars.example` to `.dev.vars` and fill in your local values.
+3. **Upload Worker secrets:**
+   ```bash
+   npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put ALLOWED_CHAT_ID
+   npx wrangler secret put LLM_API_KEY
+   npx wrangler secret put TELEGRAM_SECRET_TOKEN
+   ```
+4. **Deploy and register the Telegram webhook:**
+   ```bash
+   npx wrangler deploy
+   curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "url": "https://<YOUR_WORKER_NAME>.<YOUR_SUBDOMAIN>.workers.dev",
+       "secret_token": "<TELEGRAM_SECRET_TOKEN>",
+       "drop_pending_updates": true
+     }'
+   ```
+   To test the Sunday cron handler locally before Sunday:
+   ```bash
+   npx wrangler dev --test-scheduled
+   curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=30+14+*+*+SUN"
+   ```
+
+## Privacy & Security
+
+- **Single-user lock:** Updates whose `message.chat.id` does not match `String(env.ALLOWED_CHAT_ID)` return `200 OK` silently with no KV writes or LLM calls.
+- **Webhook authentication:** Every `POST` request checks `X-Telegram-Bot-Api-Secret-Token` against `env.TELEGRAM_SECRET_TOKEN` using constant-time SHA-256 digest comparison (`401` on mismatch).
+- **Retry deduplication:** Processed `update_id` values are stored as `seen_<update_id>` in `MENTOR_KV` with a 300-second TTL so Telegram retries do not trigger duplicate replies.
+- **Private state isolation:** Personal goals, context, logs, learned rules, and chat history stay exclusively in your private Cloudflare KV namespace (`MENTOR_KV`), never in Git.
