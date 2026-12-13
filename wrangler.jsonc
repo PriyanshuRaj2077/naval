@@ -1,0 +1,22 @@
+{
+  "name": "naval",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "vars": {
+    "LLM_MODEL": "gemini-4-hydrogen"
+  },
+  // Weekly Naval audit every Sunday at 8:00 PM IST (14:30 UTC).
+  "triggers": {
+    "crons": [
+      "30 14 * * SUN"
+    ]
+  },
+  // Copy this file to wrangler.jsonc (gitignored) and replace the placeholder ID.
+  // Create a KV namespace with: npx wrangler kv namespace create MENTOR_KV
+  "kv_namespaces": [
+    {
+      "binding": "MENTOR_KV",
+      "id": "fdaf2d2b80f64517a9845ebd190f4954"
+    }
+  ]
+}
