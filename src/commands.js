@@ -1,4 +1,4 @@
-import { DEFAULT_LLM_MODEL, generateReply } from "./llm.js";
+import { generateReply, getLastModelUsed, resolveModelChain } from "./llm.js";
 import { buildSystemPrompt } from "./prompt.js";
 import {
   appendLearnedRule,
@@ -90,11 +90,13 @@ async function runGoalReview(env, horizon) {
 
   const userMessage = `Run a blunt Naval alignment check on my ${horizon}-year goals against my personal context, recent logs, and saved learned rules. Call out where my actions, leverage, or blind spots contradict my ${horizon}-year goal, identify busywork or status games to drop, and end with 1-2 piercing questions.`;
 
-  return generateReply(env, {
+  const { text } = await generateReply(env, {
     systemPrompt,
     chatHistory: [],
     userMessage,
   });
+
+  return text;
 }
 
 /**
@@ -236,8 +238,8 @@ export async function handleCommand(env, text) {
         getChatHistory(kv),
       ]);
 
-      const activeModel =
-        (typeof env?.LLM_MODEL === "string" && env.LLM_MODEL.trim()) || DEFAULT_LLM_MODEL;
+      const modelChain = resolveModelChain(env);
+      const lastModel = getLastModelUsed();
 
       return [
         "Naval Bot Status:",
@@ -248,7 +250,8 @@ export async function handleCommand(env, text) {
         `- logs: ${logs.length} / 100`,
         `- learned_rules: ${learnedRules.length} / 100`,
         `- chat_history: ${chatHistory.length} / 10 turns`,
-        `- LLM_MODEL: ${activeModel}`,
+        `- LLM_MODELS: ${modelChain.join(", ")}`,
+        `- last_model_used: ${lastModel || "none yet (cold isolate)"}`,
       ].join("\n");
     }
 

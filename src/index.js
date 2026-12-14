@@ -71,7 +71,7 @@ async function handleChatMessage(env, chatId, userMessage) {
     learnedRules,
   });
 
-  const reply = await generateReply(env, {
+  const { text: reply } = await generateReply(env, {
     systemPrompt,
     chatHistory,
     userMessage,
@@ -165,7 +165,7 @@ async function runWeeklyAudit(event, env) {
       "Compare my stated 5-year and 10-year goals against my actual logged actions over the last 7 days. Call out any status games, ego defense, avoidance, or low-leverage busywork, and end with 3 blunt questions for next week.",
     ].join("\n");
 
-    const audit = await generateReply(env, {
+    const { text: audit } = await generateReply(env, {
       systemPrompt,
       chatHistory: [],
       userMessage,
