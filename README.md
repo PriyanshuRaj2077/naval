@@ -2,11 +2,13 @@
 
 ## Why I Built This
 
-Normal AI chats forget who you are, what you're building, and what you committed to last week. This bot is a private thinking partner on Telegram that keeps your personal context, 5- and 10-year goals, daily logs, and learned mental models in persistent memory—and runs an automated Sunday review to keep you honest.
+Generic AI chats forget who you are, what you are building, and what you committed to last week. This bot is a private thinking partner on Telegram that keeps your personal context, 5- and 10-year goals, daily logs, and learned principles in persistent memory—plus an automated Sunday review to keep you accountable.
 
-From an engineering standpoint, it was built to learn how to architect a stateful, single-user AI agent on $0/month infrastructure using Cloudflare Workers, Cloudflare KV, and the Gemini REST API. It is an AI agent built on an existing LLM API and structured prompting, not a custom-trained LLM.
+Default AI assistants are also too agreeable and generic to challenge weak thinking. Giving the bot a distinct character and mindset—calm, direct, first-principles, and focused on leverage—makes it a much sharper mentor. It borrows that attitude as a persona without claiming to be or impersonate Naval Ravikant.
 
-> **Disclaimer:** This is a personal, non-commercial, educational project built strictly for self-use—not for sale and not affiliated with or endorsed by Naval Ravikant. It contains zero verbatim book text, podcast transcripts, or copyrighted material, relying only on original paraphrased mental models.
+From an engineering standpoint, it was built to learn how to architect a stateful, single-user AI agent on $0/month infrastructure using Cloudflare Workers, Cloudflare KV, and the Gemini REST API. It is an AI agent powered by an existing LLM API and structured prompting, not a custom-trained LLM.
+
+> **Disclaimer:** This is a personal, non-commercial, educational project built strictly for self-use—not for sale and not affiliated with or endorsed by Naval Ravikant. It does not claim to be Naval Ravikant and contains zero verbatim book text, podcast transcripts, or copyrighted material, relying only on original paraphrased mental models.
 
 ## Architecture & How It Works
 
