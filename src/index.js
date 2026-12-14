@@ -100,7 +100,14 @@ async function handleChatMessage(env, chatId, userMessage) {
  */
 async function handleMessage(env, chatId, text) {
   try {
-    await sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId, "typing");
+    try {
+      await sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId, "typing");
+    } catch (typingError) {
+      console.warn(
+        "Failed to send typing indicator:",
+        typingError instanceof Error ? typingError.message : String(typingError),
+      );
+    }
 
     const trimmed = text.trim();
     if (trimmed.startsWith("/")) {
@@ -112,11 +119,15 @@ async function handleMessage(env, chatId, text) {
     await handleChatMessage(env, chatId, trimmed);
   } catch (error) {
     console.error("Failed to process Telegram message:", error instanceof Error ? error.message : String(error));
-    const userMessage = error?.userMessage || "Something went wrong processing that message.";
+    const detail = error?.userMessage || (error instanceof Error ? error.message : String(error));
+    const diagnostic = detail.startsWith("Error:") ? detail : `Error: ${detail}`;
     try {
-      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, userMessage);
-    } catch {
-      // Ignore secondary send errors in background handler.
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, diagnostic);
+    } catch (sendError) {
+      console.error(
+        "Failed to send diagnostic message to Telegram:",
+        sendError instanceof Error ? sendError.message : String(sendError),
+      );
     }
   }
 }
@@ -225,11 +236,18 @@ export default {
     }
 
     if (env.MENTOR_KV && update?.update_id != null) {
-      const seen = await isUpdateSeen(env.MENTOR_KV, update.update_id);
-      if (seen) {
-        return new Response("OK", { status: 200 });
+      try {
+        const seen = await isUpdateSeen(env.MENTOR_KV, update.update_id);
+        if (seen) {
+          return new Response("OK", { status: 200 });
+        }
+        await markUpdateSeen(env.MENTOR_KV, update.update_id);
+      } catch (dedupeError) {
+        console.warn(
+          "Webhook dedupe check failed, continuing:",
+          dedupeError instanceof Error ? dedupeError.message : String(dedupeError),
+        );
       }
-      await markUpdateSeen(env.MENTOR_KV, update.update_id);
     }
 
     ctx.waitUntil(handleMessage(env, chatId, text));

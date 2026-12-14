@@ -118,16 +118,21 @@ async function callTelegramApi(botToken, method, payload) {
     body: JSON.stringify(payload),
   });
 
+  const rawBody = await response.text();
   let data = null;
   try {
-    data = await response.json();
+    data = JSON.parse(rawBody);
   } catch {
-    throw new Error(`Telegram API ${method} returned non-JSON response (HTTP ${response.status}).`);
+    data = null;
   }
 
   if (!response.ok || !data?.ok) {
-    const description = data?.description ?? `HTTP ${response.status}`;
-    throw new Error(`Telegram API ${method} failed: ${description}`);
+    console.error(`[Telegram] ${method} failed (HTTP ${response.status}): ${rawBody}`);
+    const description = data?.description ?? (rawBody || `HTTP ${response.status}`);
+    const err = new Error(`Telegram API ${method} failed: ${description}`);
+    err.status = response.status;
+    err.description = description;
+    throw err;
   }
 
   return data.result;
@@ -135,7 +140,7 @@ async function callTelegramApi(botToken, method, payload) {
 
 /**
  * Sends a text message to a Telegram chat using HTML parse mode and automatic
- * 4000-character chunking.
+ * 4000-character chunking, falling back to plain text if Telegram rejects parse_mode.
  *
  * @param {string} botToken
  * @param {string | number} chatId
@@ -150,11 +155,17 @@ export async function sendMessage(botToken, chatId, text, options = {}) {
     replyToMessageId,
   } = options;
 
-  const chunks = escape ? chunkText(text, DEFAULT_MAX_CHUNK_LENGTH) : [String(text ?? "")];
+  const normalized = typeof text === "string" ? text.trim() : String(text ?? "").trim();
+  if (!normalized) {
+    throw new Error("Cannot send an empty message to Telegram.");
+  }
+
+  const chunks = escape ? chunkText(normalized, DEFAULT_MAX_CHUNK_LENGTH) : [normalized];
   const results = [];
 
   for (let i = 0; i < chunks.length; i++) {
-    const bodyText = escape ? escapeHtml(chunks[i]) : chunks[i];
+    const rawChunk = chunks[i];
+    const bodyText = escape ? escapeHtml(rawChunk) : rawChunk;
     if (!bodyText) {
       continue;
     }
@@ -170,7 +181,24 @@ export async function sendMessage(botToken, chatId, text, options = {}) {
       payload.reply_to_message_id = replyToMessageId;
     }
 
-    results.push(await callTelegramApi(botToken, "sendMessage", payload));
+    try {
+      results.push(await callTelegramApi(botToken, "sendMessage", payload));
+    } catch (error) {
+      if (error?.status === 400) {
+        console.warn("[Telegram] sendMessage rejected parse_mode (400), retrying as plain text...");
+        const plainPayload = {
+          chat_id: chatId,
+          text: rawChunk,
+          disable_web_page_preview: disableWebPagePreview,
+        };
+        if (i === 0 && replyToMessageId != null) {
+          plainPayload.reply_to_message_id = replyToMessageId;
+        }
+        results.push(await callTelegramApi(botToken, "sendMessage", plainPayload));
+      } else {
+        throw error;
+      }
+    }
   }
 
   return results;

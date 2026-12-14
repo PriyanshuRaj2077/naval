@@ -3,7 +3,7 @@
   "main": "src/index.js",
   "compatibility_date": "2025-01-01",
   "vars": {
-    "LLM_MODELS": "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+    "LLM_MODELS": "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it"
   },
   // Weekly Naval audit every Sunday at 8:00 PM IST (14:30 UTC).
   "triggers": {
