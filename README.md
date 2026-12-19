@@ -1,32 +1,138 @@
-![Naval — Personal AI Mentor](assets/hero.svg)
+![Naval — Personal Mentor](assets/hero.svg)
 
 ## Why I Built This
 
-Generic AI chats forget who you are, what you are building, and what you committed to last week. This bot is a private thinking partner on Telegram that keeps your personal context, 5- and 10-year goals, daily logs, and learned principles in persistent memory—plus an automated Sunday review to keep you accountable.
+Most AI chats suffer from two quiet flaws when you try to use them for real thinking: **amnesia** and **agreeableness**.
 
-Default AI assistants are also too agreeable and generic to challenge weak thinking. Giving the bot a distinct character and mindset—calm, direct, first-principles, and focused on leverage—makes it a much sharper mentor. It borrows that attitude as a persona without claiming to be or impersonate Naval Ravikant.
+Every new thread starts from a blank slate—it forgets your 5-year plan, your blind spots, what you logged last Tuesday, and the principles you already decided to live by. Worse, default assistants are tuned to be polite and validating. They soften weak premises, praise half-baked ideas, and rarely push back when you are rationalizing low-leverage busywork.
 
-From an engineering standpoint, it was built to learn how to architect a stateful, single-user AI agent on $0/month infrastructure using Cloudflare Workers, Cloudflare KV, and the Gemini REST API. It is an AI agent powered by an existing LLM API and structured prompting, not a custom-trained LLM.
+I built **Naval** to fix both on $0/month infrastructure. It is a private, single-user Telegram mentor inspired by Naval Ravikant's public ideas and decision-making style—calm, direct, first-principles, and obsessed with leverage and clarity. It holds your personal context, long-term goals, daily logs, and learned rules inside private Cloudflare KV memory, pushes back when your reasoning is soft, and proactively audits your week every Sunday at 8:00 PM IST.
 
-> **Disclaimer:** This is a personal, non-commercial, educational project built strictly for self-use—not for sale and not affiliated with or endorsed by Naval Ravikant. It does not claim to be Naval Ravikant and contains zero verbatim book text, podcast transcripts, or copyrighted material, relying only on original paraphrased mental models.
+From an engineering standpoint, this project explores how far you can push a **stateful, resilient personal agent** using zero npm dependencies, native `fetch()`, Cloudflare Workers, Cloudflare KV, and the Gemini/Gemma REST APIs. It is an AI agent built on existing LLM APIs and structured prompt engineering—not a custom-trained model.
 
-## Architecture & How It Works
+> **Disclaimer:** This is a personal, non-commercial, educational project built strictly for self-use—not for sale and not affiliated with or endorsed by Naval Ravikant. It does not claim to be or impersonate Naval Ravikant, and it contains zero verbatim book text, podcast transcripts, or copyrighted material—only original paraphrased mental models written in plain language.
 
-Incoming Telegram updates arrive at a Cloudflare Worker webhook (`POST /`). Commands prefixed with `/` execute deterministically against Cloudflare KV (`MENTOR_KV`) in `src/commands.js`, while conversational messages load your stored goals, personal context, recent logs, learned rules, and rolling chat history in parallel and send them via native `fetch()` to the Gemini REST API (`generateContent`). To handle free-tier `429` rate limits and `503` busy responses without stalling, `src/llm.js` fails over automatically across the ordered `LLM_MODELS` fallback chain with a 12-second timeout per attempt. Every Sunday at 20:00 IST (`30 14 * * SUN`), a Cron Trigger runs a proactive weekly audit comparing your past 7 days of logged actions against your stated goals.
+---
+
+## Why This Is Better Than Generic AI Chats
+
+| Dimension | Generic AI Chat | Naval (This Project) |
+| --- | --- | --- |
+| **Memory** | Resets every thread; you keep re-explaining your life and goals. | Persistent private state in Cloudflare KV (`goal_5`, `goal_10`, `me_context`, `logs`, `learned_rules`, rolling `chat_history`). |
+| **Tone & Pushback** | Sycophantic by default—flatters, hedges, and validates excuses. | Explicit anti-sycophancy contract: cuts filler, challenges weak premises, asks 1–2 piercing questions. |
+| **Mental Model Spine** | Generic self-help platitudes pulled randomly from training data. | Grounded in a curated 7-scenario operating manual distilled from Naval Ravikant's public frameworks plus your own `/learn` rules. |
+| **Accountability** | Purely reactive—only thinks when you open the app and prompt it. | Proactive weekly Cron Trigger (`30 14 * * SUN` / 20:00 IST) compares the last 7 days of logged actions against your stated goals. |
+| **Compounding Knowledge** | Insights from books or podcasts get buried in old chats. | `/learn <principle>` permanently injects your takeaways into every future answer and alignment review. |
+| **Reliability** | One overloaded model or rate limit (`429`/`503`) breaks the turn. | Automatic 6-model failover (`gemini-4-hydrogen` through `gemma-4-31b-it`) with 8s per-model timeouts and guaranteed diagnostic replies. |
+| **Cost & Ownership** | Monthly subscription and provider-locked chat history. | Runs on Cloudflare's free tier; your goals, logs, and rules live in your own private KV namespace with zero third-party frameworks. |
+| **Quote Integrity** | Freely invents fake quotes attributed to Naval Ravikant. | Strict anti-hallucination rules forbid fabricated quotes and require flagging when extrapolating beyond the playbook. |
+
+---
+
+## The Naval Ravikant Mental Model Backbone
+
+All reasoning flows through `src/playbook.js` (`NAVAL_PLAYBOOK`)—a dense, 63-line operating manual written in original plain language across seven scenarios inspired by Naval Ravikant's public talks, podcasts, and essays:
+
+1. **Choosing Work, Careers & Building Wealth** — Specific knowledge, play-to-you asymmetry, permissionless leverage (code and media), zero-marginal-cost scaling, visible accountability, ownership over renting time, positive-sum games over status contests, high-value time filtering, compounding relationships, and high-integrity partner selection.
+2. **Leveraging AI & Modern Tools** — High-agency AI multiplication while keeping taste, problem selection, truth-seeking, and final accountability human; quality over volume; compact, high-ownership systems.
+3. **Learning, Craft & Mastery** — 10,000 iterations over 10,000 passive hours, durable first principles over weekly trends, authentic curiosity over willpower, reading for depth, shipping to expose blind spots, and explaining simply.
+4. **High-Stakes Decisions & Risk** — Ambiguity tie-breaker (hesitation means no), hard-path tie-breaker (pick short-term discomfort when two options look equal), inversion before chasing upside, asymmetric bets, calendar autonomy, and defaulting to no.
+5. **Mistakes, Ego & Pivoting** — Pride as the most expensive trait, willingness to restart from zero, dropping guilt immediately, clean post-mortems, objective problem-solving over identity brooding, reset speed, and truth over comfort.
+6. **Envy, Social Noise & Self-Scoring** — The 100% life-swap test for envy, single-player internal scorecard, reputation over vanity, curating peers, and quiet confidence.
+7. **Desire, Happiness & Meaning** — Desire as self-made unhappiness, choosing one deliberate aim, happiness as a trainable skill, freedom as the real dividend, meaning via curiosity and freedom, physical health as the base, and daily stillness.
+
+Every reply also receives your saved `/learn` rules as live additions to the reasoning backbone, so the mentor sharpens as your reading and podcast notes accumulate.
+
+---
+
+## Architecture & Request Lifecycle
+
+Zero npm dependencies, plain ES modules, native `fetch()`. The Worker handles Telegram webhooks asynchronously so slow upstream LLM responses never cause Telegram retries or silent drops.
 
 ```text
-Telegram Bot API (Webhook + X-Telegram-Bot-Api-Secret-Token)
-        |
-        v  POST /
-Cloudflare Worker (src/index.js)
-  |-- Slash commands (/) -----------------> src/commands.js ----+
-  |-- Normal messages --------------------> src/prompt.js       |
-  |                                           + src/llm.js ---->|---> Gemini REST API (LLM_MODELS fallback)
-  |-- Cron (30 14 * * SUN / 20:00 IST) ---> Weekly Audit -------+
+Telegram Bot API (Webhook POST + X-Telegram-Bot-Api-Secret-Token)
         |
         v
-Cloudflare KV (MENTOR_KV: goal_5, goal_10, me_context, logs, learned_rules, chat_history, seen_<id>)
+Cloudflare Worker (src/index.js)
+  1. Verify secret header (constant-time SHA-256 compare -> 401 on mismatch)
+  2. Enforce ALLOWED_CHAT_ID lock (silent 200 OK for anyone else)
+  3. Deduplicate update_id via KV seen_<id> (300s TTL; non-fatal if KV fails)
+  4. Return 200 OK immediately; process work inside ctx.waitUntil(...)
+        |
+        +--> sendChatAction("typing") (non-fatal)
+        |
+        +--> Starts with "/" ? ---> src/commands.js (deterministic KV ops, /review5, /review10, /status)
+        |
+        +--> Normal message ------> Parallel Promise.all() read from MENTOR_KV
+        |                           -> src/prompt.js (Playbook + Guardrails + Ground Truth)
+        |                           -> src/llm.js (6-model failover, 8s timeout/model)
+        |                           -> src/telegram.js (HTML escape, 4000-char chunks, 400 plain-text retry)
+        |                           -> Append turn to chat_history (capped at 10)
+        |
+        +--> Cron Trigger (30 14 * * SUN / 20:00 IST)
+                                    -> Filter logs from past 7 days
+                                    -> Weekly Naval audit via src/llm.js
+                                    -> Send directly to ALLOWED_CHAT_ID
 ```
+
+### Multi-Model Failover & Gemma Compatibility (`src/llm.js`)
+
+Free-tier LLM endpoints occasionally return `429` (rate limit) or `503` (overloaded). Instead of failing or stalling on retries against the same model, `src/llm.js` walks an ordered fallback chain once with an `8000ms` `AbortController` timeout per attempt:
+
+```text
+1. gemini-4-hydrogen
+2. gemini-3.8-flash
+3. gemini-3.6-flash
+4. gemini-3.5-flash-lite
+5. gemini-3.1-flash-lite
+6. gemma-4-31b-it          (high-quota final fallback)
+```
+
+- **Fail over immediately** (no same-model retry loop) on `404`, `429`, `500`, `502`, `503`, `504`, request timeouts, network errors, or empty/thought-only candidates.
+- **Fail fast** (do not burn remaining models) on `400` (bad request) or `401`/`403` (bad API key or access error).
+- **Gemma payload adaptation:** Gemma endpoints on `v1beta` reject `system_instruction` with HTTP `400`. When the chain reaches any `gemma*` model, `buildPayloadForModel()` automatically inlines the system prompt into the first `user` turn in `contents`.
+- **Clean output extraction:** Ignores `part.thought` entries and strips `<thought>...</thought>` tags so internal reasoning never leaks into Telegram replies.
+- **Backward-compatible config:** Parses comma-separated `LLM_MODELS`; if `LLM_MODEL` is also configured and not already first, it is prepended and deduplicated automatically.
+- **No silent drops:** Every unexpected error or full-chain failure is caught and sent back to Telegram as a concise `Error: ...` diagnostic summarizing each model's failure status.
+
+### Telegram Delivery Resilience (`src/telegram.js`)
+
+- Escapes HTML entities safely for `parse_mode: "HTML"`.
+- Automatically splits long outputs at natural boundaries (`\n\n`, `\n`, space) while guaranteeing both raw and HTML-escaped lengths stay within 4000 characters and never splitting UTF-16 surrogate pairs.
+- Logs Telegram's full HTTP status and error body on failure; if Telegram rejects `parse_mode` with HTTP `400`, automatically retries once as plain text.
+
+---
+
+## Persistent Memory Schema (`MENTOR_KV`)
+
+All personal state lives in a single Cloudflare KV namespace bound as `MENTOR_KV`.
+
+| KV Key | Format | Retention / Notes |
+| --- | --- | --- |
+| `goal_5` | `{ text, updatedAt }` | Saved 5-year goals with IST (`Asia/Kolkata`) timestamp. |
+| `goal_10` | `{ text, updatedAt }` | Saved 10-year goals with IST timestamp. |
+| `me_context` | `{ text, updatedAt }` | Personal context, current focus, and known blind spots. |
+| `logs` | `Array<{ text, timestamp, createdAt }>` | Daily action/thought logs; capped at latest **100** entries. Filtered to the last 7 days for Sunday audits. |
+| `learned_rules` | `Array<{ text, timestamp, createdAt }>` | Saved principles and podcast/book takeaways; capped at latest **100** entries. |
+| `chat_history` | `Array<{ user, assistant, timestamp }>` | Rolling short-term conversation turns; capped at latest **10** turns. Cleared alone by `/reset`. |
+| `seen_<update_id>` | `"1"` | Webhook retry deduplication key with `expirationTtl: 300` (5 minutes). |
+
+---
+
+## Typical Workflow
+
+1. **Seed your ground truth once:**
+   - `/setme <who you are, what you're building, recurring blind spots>`
+   - `/setgoal5 <concrete 5-year outcomes>`
+   - `/setgoal10 <10-year direction and freedom targets>`
+2. **Capture signal as you go:**
+   - `/log Shipped v1 webhook fix instead of rewriting CSS`
+   - `/learn When undecided between two equal paths, choose the harder short-term option`
+3. **Think out loud:** Send any normal message to challenge a decision, untangle procrastination, or stress-test a tradeoff against your saved goals and rules.
+4. **Review & audit:** Run `/review5` or `/review10` anytime for a blunt alignment check—or let the Sunday 8:00 PM IST Cron Trigger call out drift, status games, and low-leverage busywork with three blunt questions for the week ahead.
+5. **Check health:** Send `/status` to inspect KV population, entry counts, active `LLM_MODELS`, and the in-memory `last_model_used`.
+
+---
 
 ## Commands Reference
 
@@ -37,8 +143,8 @@ Cloudflare KV (MENTOR_KV: goal_5, goal_10, me_context, logs, learned_rules, chat
 | `/setgoal10 <text>` | Saves 10-year goals (`goal_10`) with an IST timestamp. |
 | `/goal10` | Prints your saved 10-year goals. |
 | `/goals` | Prints a summary of both 5-year and 10-year goals. |
-| `/review5` | Runs a Gemini alignment check against `goal_5`, `me_context`, `learned_rules`, and recent `logs`. |
-| `/review10` | Runs a Gemini alignment check against `goal_10`, `me_context`, `learned_rules`, and recent `logs`. |
+| `/review5` | Runs a blunt alignment check against `goal_5`, `me_context`, `learned_rules`, and recent `logs`. |
+| `/review10` | Runs a blunt alignment check against `goal_10`, `me_context`, `learned_rules`, and recent `logs`. |
 | `/setme <text>` | Saves personal context, current focus, and blind spots (`me_context`). |
 | `/me` | Prints your saved personal context. |
 | `/log <note>` | Appends a dated IST entry to `logs` (capped at the latest 100 entries). |
@@ -50,31 +156,35 @@ Cloudflare KV (MENTOR_KV: goal_5, goal_10, me_context, logs, learned_rules, chat
 | `/reset` | Clears only `chat_history`; keeps goals, personal context, logs, and learned rules intact. |
 | `/help` | Lists all available commands. |
 
+---
+
 ## Project Structure
 
 - `assets/hero.svg` — Self-contained editorial SVG banner with Base64-embedded portrait.
-- `src/index.js` — Cloudflare Worker `fetch()` webhook handler and `scheduled()` Sunday weekly audit handler.
+- `src/index.js` — Cloudflare Worker `fetch()` webhook handler (`ctx.waitUntil`) and `scheduled()` Sunday weekly audit handler.
 - `src/commands.js` — Deterministic slash-command router plus `/review5`, `/review10`, and `/status`.
-- `src/llm.js` — Native `fetch()` Gemini REST API client (`v1beta` `generateContent`) with automatic `LLM_MODELS` multi-model fallback and `LLM_MODEL` backward compatibility.
-- `src/playbook.js` — Original paraphrased mental models operating manual (`NAVAL_PLAYBOOK`).
-- `src/prompt.js` — Dynamic system prompt builder injecting `NAVAL_PLAYBOOK`, anti-sycophancy/anti-hallucination rules, and KV ground truth.
-- `src/storage.js` — `MENTOR_KV` helpers, IST (`Asia/Kolkata`) timestamps, 7-day log filtering, retention caps, and webhook deduplication keys.
-- `src/telegram.js` — Telegram `sendMessage` (HTML escaping and 4000-character chunking) and `sendChatAction` helpers.
+- `src/llm.js` — Native `fetch()` Gemini/Gemma REST client with 6-model failover, 8s per-model timeout, Gemma `system_instruction` adaptation, and thought-tag stripping.
+- `src/playbook.js` — Original paraphrased 7-scenario mental models operating manual (`NAVAL_PLAYBOOK`).
+- `src/prompt.js` — Dynamic system prompt builder combining `NAVAL_PLAYBOOK`, anti-sycophancy/anti-hallucination rules, and KV ground truth.
+- `src/storage.js` — `MENTOR_KV` helpers, IST (`Asia/Kolkata`) formatting, 7-day log filtering, retention caps, and webhook deduplication keys.
+- `src/telegram.js` — Telegram `sendMessage` (HTML escaping, 4000-character chunking, plain-text retry on `400`) and `sendChatAction` helpers.
 - `wrangler.example.jsonc` — Template Wrangler configuration with a placeholder `MENTOR_KV` ID, `LLM_MODELS` fallback chain, and Sunday cron trigger.
-- `wrangler.jsonc` — Deployment Wrangler configuration containing only `MENTOR_KV` binding ID, Sunday cron trigger, and non-secret `LLM_MODELS` var.
+- `wrangler.jsonc` — Deployment Wrangler configuration containing only the `MENTOR_KV` binding ID, Sunday cron trigger, and non-secret `LLM_MODELS` var.
 - `.dev.vars.example` — Template environment variables for local `wrangler dev`.
 - `.gitignore` — Excludes `.dev.vars`, `.wrangler/`, `node_modules/`, and `corpus/`.
 - `LICENSE` — Repository license.
 
+---
+
 ## Self-Hosting Setup
 
-1. **Create a Telegram bot:** Message `@BotFather`, run `/newbot` for `TELEGRAM_BOT_TOKEN`, and run `/setjoingroups` -> `Disable` to block group invites. Look up your numeric user chat ID for `ALLOWED_CHAT_ID`, and generate a random webhook token (`A-Z`, `a-z`, `0-9`, `_`, `-`) for `TELEGRAM_SECRET_TOKEN`.
+1. **Create a Telegram bot:** Message `@BotFather`, run `/newbot` to get `TELEGRAM_BOT_TOKEN`, and run `/setjoingroups` → `Disable` so nobody can add your private mentor bot to a group. Look up your numeric user chat ID for `ALLOWED_CHAT_ID`, and generate a random webhook token containing **only** `A-Z`, `a-z`, `0-9`, `_`, and `-` (`1–256` chars) for `TELEGRAM_SECRET_TOKEN`.
 2. **Create `MENTOR_KV` and configure Wrangler:**
    ```bash
    cp wrangler.example.jsonc wrangler.jsonc
    npx wrangler kv namespace create MENTOR_KV
    ```
-   Paste the returned namespace `id` into `wrangler.jsonc` under `kv_namespaces`. Customize `"LLM_MODELS"` under `"vars"` if you want a different ordered fallback chain (defaults to `gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite`; if `LLM_MODEL` is also set, it is prepended automatically). For local testing, copy `.dev.vars.example` to `.dev.vars`.
+   Paste the returned namespace `id` into `wrangler.jsonc` under `kv_namespaces`. Customize `"LLM_MODELS"` under `"vars"` if you want a different ordered fallback chain (defaults to `gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it`). For local testing, copy `.dev.vars.example` to `.dev.vars`.
 3. **Upload Worker secrets:**
    ```bash
    npx wrangler secret put TELEGRAM_BOT_TOKEN
@@ -93,13 +203,25 @@ Cloudflare KV (MENTOR_KV: goal_5, goal_10, me_context, logs, learned_rules, chat
        "drop_pending_updates": true
      }'
    ```
+5. **Verify locally (optional):** To test the Sunday weekly audit handler without waiting for Sunday:
+   ```bash
+   npx wrangler dev --test-scheduled
+   curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=30+14+*+*+SUN"
+   ```
+
+*(If you ever change your Cloudflare `workers.dev` subdomain, re-run `setWebhook` with the new URL—Telegram does not update it automatically.)*
+
+---
 
 ## Privacy & Security
 
-- **Single-user chat lock:** Any update whose `message.chat.id` does not match `String(env.ALLOWED_CHAT_ID)` returns `200 OK` silently without KV writes or LLM calls.
-- **Webhook secret verification:** Every `POST` request validates `X-Telegram-Bot-Api-Secret-Token` against `env.TELEGRAM_SECRET_TOKEN` using constant-time SHA-256 digest comparison (`401` on mismatch).
-- **Retry deduplication:** Processed `update_id` values are recorded in `MENTOR_KV` as `seen_<update_id>` with a 300-second TTL to prevent duplicate replies on webhook retries.
-- **Private KV memory:** All personal goals, context, logs, learned rules, and conversation turns remain in private Cloudflare KV (`MENTOR_KV`), never in Git.
+- **Single-user chat lock:** Any update whose `message.chat.id` does not match `String(env.ALLOWED_CHAT_ID)` returns `200 OK` silently with zero KV writes or LLM calls.
+- **Constant-time webhook auth:** Every `POST` request verifies `X-Telegram-Bot-Api-Secret-Token` against `env.TELEGRAM_SECRET_TOKEN` using constant-time SHA-256 digest comparison (`401` on mismatch).
+- **Retry deduplication:** Processed `update_id` values are stored in `MENTOR_KV` as `seen_<update_id>` with a 300-second TTL so Telegram retries never trigger duplicate replies.
+- **Private KV memory:** All personal goals, context, logs, learned rules, and conversation turns stay inside your private Cloudflare KV namespace (`MENTOR_KV`), never in Git.
+- **Zero-secret logging:** API keys, bot tokens, and webhook secrets are never logged—failover diagnostics print only model IDs and HTTP status codes.
+
+---
 
 ## Photo Attribution
 
