@@ -8,7 +8,7 @@ Every new thread starts from a blank slate—it forgets your 5-year plan, your b
 
 I built **Naval** to fix both on $0/month infrastructure. It is a private, single-user Telegram mentor inspired by Naval Ravikant's public ideas and decision-making style—calm, direct, first-principles, and obsessed with leverage and clarity. It holds your personal context, long-term goals, daily logs, and learned rules inside private Cloudflare KV memory, pushes back when your reasoning is soft, and proactively audits your week every Sunday at 8:00 PM IST.
 
-From an engineering standpoint, this project explores how far you can push a **stateful, resilient personal agent** using zero npm dependencies, native `fetch()`, Cloudflare Workers, Cloudflare KV, and the Gemini/Gemma REST APIs. It is an AI agent built on existing LLM APIs and structured prompt engineering—not a custom-trained model.
+From an engineering standpoint, this project explores how far you can push a **stateful, resilient personal agent** using zero npm dependencies, native `fetch()`, Cloudflare Workers, Cloudflare KV, **GroqCloud**, and **Cloudflare Workers AI**—all free-tier providers committed to not training on your prompts. It is an AI agent built on existing open-weight LLM APIs and structured prompt engineering—not a custom-trained model.
 
 > **Disclaimer:** This is a personal, non-commercial, educational project built strictly for self-use—not for sale and not affiliated with or endorsed by Naval Ravikant. It does not claim to be or impersonate Naval Ravikant, and it contains zero verbatim book text, podcast transcripts, or copyrighted material—only original paraphrased mental models written in plain language.
 
@@ -23,7 +23,8 @@ From an engineering standpoint, this project explores how far you can push a **s
 | **Mental Model Spine** | Generic self-help platitudes pulled randomly from training data. | Grounded in a curated 7-scenario operating manual distilled from Naval Ravikant's public frameworks plus your own `/learn` rules. |
 | **Accountability** | Purely reactive—only thinks when you open the app and prompt it. | Proactive weekly Cron Trigger (`30 14 * * SUN` / 20:00 IST) compares the last 7 days of logged actions against your stated goals. |
 | **Compounding Knowledge** | Insights from books or podcasts get buried in old chats. | `/learn <principle>` permanently injects your takeaways into every future answer and alignment review. |
-| **Reliability** | One overloaded model or rate limit (`429`/`503`) breaks the turn. | Automatic 6-model failover (`gemini-4-hydrogen` through `gemma-4-31b-it`) with 8s per-model timeouts and guaranteed diagnostic replies. |
+| **Reliability** | One overloaded model or rate limit (`429`/`503`) breaks the turn. | Automatic multi-provider failover across GroqCloud (`gpt-oss-120b` → `gpt-oss-20b`) and Cloudflare Workers AI (`llama-3.3-70b` → `llama-3.1-8b`) with 8s timeouts and guaranteed diagnostic replies. |
+| **Privacy** | Free consumer/API tiers often train on prompts or involve human review. | Zero-training stack: neither GroqCloud nor Cloudflare Workers AI trains on your inputs/outputs or retains prompts by default. |
 | **Cost & Ownership** | Monthly subscription and provider-locked chat history. | Runs on Cloudflare's free tier; your goals, logs, and rules live in your own private KV namespace with zero third-party frameworks. |
 | **Quote Integrity** | Freely invents fake quotes attributed to Naval Ravikant. | Strict anti-hallucination rules forbid fabricated quotes and require flagging when extrapolating beyond the playbook. |
 
@@ -65,7 +66,7 @@ Cloudflare Worker (src/index.js)
         |
         +--> Normal message ------> Parallel Promise.all() read from MENTOR_KV
         |                           -> src/prompt.js (Playbook + Guardrails + Ground Truth)
-        |                           -> src/llm.js (6-model failover, 8s timeout/model)
+        |                           -> src/llm.js (GroqCloud -> Cloudflare Workers AI, 8s timeout)
         |                           -> src/telegram.js (HTML escape, 4000-char chunks, 400 plain-text retry)
         |                           -> Append turn to chat_history (capped at 10)
         |
@@ -75,25 +76,21 @@ Cloudflare Worker (src/index.js)
                                     -> Send directly to ALLOWED_CHAT_ID
 ```
 
-### Multi-Model Failover & Gemma Compatibility (`src/llm.js`)
+### Privacy-First Multi-Provider Failover (`src/llm.js`)
 
-Free-tier LLM endpoints occasionally return `429` (rate limit) or `503` (overloaded). Instead of failing or stalling on retries against the same model, `src/llm.js` walks an ordered fallback chain once with an `8000ms` `AbortController` timeout per attempt:
+Instead of relying on a free tier that trains on your prompts or putting all eggs in one API, `src/llm.js` fails over across two independent, zero-training providers with an `8000ms` timeout per attempt:
 
 ```text
-1. gemini-4-hydrogen
-2. gemini-3.8-flash
-3. gemini-3.6-flash
-4. gemini-3.5-flash-lite
-5. gemini-3.1-flash-lite
-6. gemma-4-31b-it          (high-quota final fallback)
+1. groq:openai/gpt-oss-120b                      (primary — sharp, ~500 tok/s, no training)
+2. groq:openai/gpt-oss-20b                       (fast Groq fallback)
+3. cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast   (built-in Workers AI — zero API key, zero retention)
+4. cf:@cf/meta/llama-3.1-8b-instruct             (lightweight Workers AI fallback for high-usage days)
 ```
 
-- **Fail over immediately** (no same-model retry loop) on `404`, `429`, `500`, `502`, `503`, `504`, request timeouts, network errors, or empty/thought-only candidates.
-- **Fail fast** (do not burn remaining models) on `400` (bad request) or `401`/`403` (bad API key or access error).
-- **Gemma payload adaptation:** Gemma endpoints on `v1beta` reject `system_instruction` with HTTP `400`. When the chain reaches any `gemma*` model, `buildPayloadForModel()` automatically inlines the system prompt into the first `user` turn in `contents`.
-- **Clean output extraction:** Ignores `part.thought` entries and strips `<thought>...</thought>` tags so internal reasoning never leaks into Telegram replies.
-- **Backward-compatible config:** Parses comma-separated `LLM_MODELS`; if `LLM_MODEL` is also configured and not already first, it is prepended and deduplicated automatically.
-- **No silent drops:** Every unexpected error or full-chain failure is caught and sent back to Telegram as a concise `Error: ...` diagnostic summarizing each model's failure status.
+- **Fail over immediately** (no same-model retry loop) on `400`, `404`, `429`, `500`, `502`, `503`, `504`, timeouts, network errors, or empty responses.
+- **Provider isolation:** If `GROQ_API_KEY` is missing or returns `401`/`403`, Groq models are skipped for that turn and the request falls straight through to Cloudflare Workers AI (`env.AI`) so your bot still replies.
+- **Clean output extraction:** Passes `include_reasoning: false` for Groq `gpt-oss` models and strips any `<thought>` / `<think>` blocks before sending replies to Telegram.
+- **No silent drops:** Every unexpected error or full-chain failure is caught and sent back to Telegram as a concise `Error: ...` diagnostic summarizing each attempted model.
 
 ### Telegram Delivery Resilience (`src/telegram.js`)
 
@@ -152,7 +149,7 @@ All personal state lives in a single Cloudflare KV namespace bound as `MENTOR_KV
 | `/learn <principle>` | Appends a takeaway to `learned_rules` (capped at the latest 100 entries). |
 | `/rules` | Lists all saved `learned_rules` with 1-based numbering. |
 | `/delrule <number>` | Removes a rule by its 1-based `/rules` number. |
-| `/status` | Reports `goal_5`, `goal_10`, and `me_context` status, `logs`/`learned_rules`/`chat_history` counts, configured `LLM_MODELS` chain, and in-memory `last_model_used`. |
+| `/status` | Reports `goal_5`, `goal_10`, and `me_context` status, `logs`/`learned_rules`/`chat_history` counts, `GROQ_API_KEY` & `WORKERS_AI` status, configured `LLM_MODELS` chain, and in-memory `last_model_used`. |
 | `/reset` | Clears only `chat_history`; keeps goals, personal context, logs, and learned rules intact. |
 | `/help` | Lists all available commands. |
 
@@ -163,13 +160,13 @@ All personal state lives in a single Cloudflare KV namespace bound as `MENTOR_KV
 - `assets/hero.svg` — Self-contained editorial SVG banner with Base64-embedded portrait.
 - `src/index.js` — Cloudflare Worker `fetch()` webhook handler (`ctx.waitUntil`) and `scheduled()` Sunday weekly audit handler.
 - `src/commands.js` — Deterministic slash-command router plus `/review5`, `/review10`, and `/status`.
-- `src/llm.js` — Native `fetch()` Gemini/Gemma REST client with 6-model failover, 8s per-model timeout, Gemma `system_instruction` adaptation, and thought-tag stripping.
+- `src/llm.js` — Native `fetch()` GroqCloud client + Cloudflare Workers AI (`env.AI`) fallback with 8s per-model timeout, provider skipping, and reasoning-tag stripping.
 - `src/playbook.js` — Original paraphrased 7-scenario mental models operating manual (`NAVAL_PLAYBOOK`).
 - `src/prompt.js` — Dynamic system prompt builder combining `NAVAL_PLAYBOOK`, anti-sycophancy/anti-hallucination rules, and KV ground truth.
 - `src/storage.js` — `MENTOR_KV` helpers, IST (`Asia/Kolkata`) formatting, 7-day log filtering, retention caps, and webhook deduplication keys.
 - `src/telegram.js` — Telegram `sendMessage` (HTML escaping, 4000-character chunking, plain-text retry on `400`) and `sendChatAction` helpers.
-- `wrangler.example.jsonc` — Template Wrangler configuration with a placeholder `MENTOR_KV` ID, `LLM_MODELS` fallback chain, and Sunday cron trigger.
-- `wrangler.jsonc` — Deployment Wrangler configuration containing only the `MENTOR_KV` binding ID, Sunday cron trigger, and non-secret `LLM_MODELS` var.
+- `wrangler.example.jsonc` — Template Wrangler configuration with a placeholder `MENTOR_KV` ID, `AI` binding, `LLM_MODELS` fallback chain, and Sunday cron trigger.
+- `wrangler.jsonc` — Deployment Wrangler configuration containing only the `MENTOR_KV` binding ID, `AI` binding, Sunday cron trigger, and non-secret `LLM_MODELS` var.
 - `.dev.vars.example` — Template environment variables for local `wrangler dev`.
 - `.gitignore` — Excludes `.dev.vars`, `.wrangler/`, `node_modules/`, and `corpus/`.
 - `LICENSE` — Repository license.
@@ -184,14 +181,15 @@ All personal state lives in a single Cloudflare KV namespace bound as `MENTOR_KV
    cp wrangler.example.jsonc wrangler.jsonc
    npx wrangler kv namespace create MENTOR_KV
    ```
-   Paste the returned namespace `id` into `wrangler.jsonc` under `kv_namespaces`. Customize `"LLM_MODELS"` under `"vars"` if you want a different ordered fallback chain (defaults to `gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it`). For local testing, copy `.dev.vars.example` to `.dev.vars`.
+   Paste the returned namespace `id` into `wrangler.jsonc` under `kv_namespaces`. The `"ai": { "binding": "AI" }` block enables Cloudflare Workers AI automatically (10,000 free Neurons/day, no key needed). Customize `"LLM_MODELS"` under `"vars"` using comma-separated `groq:<model>` or `cf:<model>` entries (defaults to `groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast,cf:@cf/meta/llama-3.1-8b-instruct`). For local testing, copy `.dev.vars.example` to `.dev.vars`.
 3. **Upload Worker secrets:**
    ```bash
    npx wrangler secret put TELEGRAM_BOT_TOKEN
    npx wrangler secret put ALLOWED_CHAT_ID
-   npx wrangler secret put LLM_API_KEY
+   npx wrangler secret put GROQ_API_KEY
    npx wrangler secret put TELEGRAM_SECRET_TOKEN
    ```
+   *(If you skip `GROQ_API_KEY`, the bot still runs immediately using Cloudflare Workers AI.)*
 4. **Deploy and register the webhook:**
    ```bash
    npx wrangler deploy
@@ -219,7 +217,8 @@ All personal state lives in a single Cloudflare KV namespace bound as `MENTOR_KV
 - **Constant-time webhook auth:** Every `POST` request verifies `X-Telegram-Bot-Api-Secret-Token` against `env.TELEGRAM_SECRET_TOKEN` using constant-time SHA-256 digest comparison (`401` on mismatch).
 - **Retry deduplication:** Processed `update_id` values are stored in `MENTOR_KV` as `seen_<update_id>` with a 300-second TTL so Telegram retries never trigger duplicate replies.
 - **Private KV memory:** All personal goals, context, logs, learned rules, and conversation turns stay inside your private Cloudflare KV namespace (`MENTOR_KV`), never in Git.
-- **Zero-secret logging:** API keys, bot tokens, and webhook secrets are never logged—failover diagnostics print only model IDs and HTTP status codes.
+- **Zero-training inference:** Both GroqCloud and Cloudflare Workers AI commit not to train on API prompts or outputs on their free tiers.
+- **Zero-secret logging:** API keys, bot tokens, and webhook secrets are never logged—failover diagnostics print only provider/model IDs and HTTP status codes.
 
 ---
 

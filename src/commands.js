@@ -238,8 +238,10 @@ export async function handleCommand(env, text) {
         getChatHistory(kv),
       ]);
 
-      const modelChain = resolveModelChain(env);
+      const modelChain = resolveModelChain(env).map((spec) => spec.id);
       const lastModel = getLastModelUsed();
+      const groqConfigured = typeof env?.GROQ_API_KEY === "string" && env.GROQ_API_KEY.trim().length > 0;
+      const aiBound = Boolean(env?.AI && typeof env.AI.run === "function");
 
       return [
         "Naval Bot Status:",
@@ -250,6 +252,8 @@ export async function handleCommand(env, text) {
         `- logs: ${logs.length} / 100`,
         `- learned_rules: ${learnedRules.length} / 100`,
         `- chat_history: ${chatHistory.length} / 10 turns`,
+        `- GROQ_API_KEY: ${groqConfigured ? "Configured" : "Not set (using Workers AI fallback)"}`,
+        `- WORKERS_AI: ${aiBound ? "Bound" : "Not configured"}`,
         `- LLM_MODELS: ${modelChain.join(", ")}`,
         `- last_model_used: ${lastModel || "none yet (cold isolate)"}`,
       ].join("\n");

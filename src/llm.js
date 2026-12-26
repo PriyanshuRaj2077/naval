@@ -1,11 +1,9 @@
-const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 export const DEFAULT_LLM_MODELS = Object.freeze([
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemma-4-31b-it",
+  "groq:openai/gpt-oss-120b",
+  "groq:openai/gpt-oss-20b",
+  "cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "cf:@cf/meta/llama-3.1-8b-instruct",
 ]);
 export const DEFAULT_LLM_MODEL = DEFAULT_LLM_MODELS[0];
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -22,31 +20,67 @@ export function resetLastModelUsedForTest() {
 }
 
 /**
- * Resolves the ordered, deduplicated Gemini/Gemma fallback model chain from env.LLM_MODELS
- * and optional env.LLM_MODEL (prepended if not already first for backward compatibility).
+ * Parses a "provider:model" entry. Entries without a provider prefix default to "groq"
+ * (or "cf" if they start with "@cf/").
+ *
+ * @param {string} raw
+ * @returns {{ provider: "groq" | "cf", model: string, id: string } | null}
+ */
+export function parseModelSpec(raw) {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) {
+    return null;
+  }
+
+  const colonIdx = value.indexOf(":");
+  if (colonIdx > 0) {
+    const prefix = value.slice(0, colonIdx).trim().toLowerCase();
+    const model = value.slice(colonIdx + 1).trim();
+    if (!model) {
+      return null;
+    }
+    if (prefix === "groq") {
+      return { provider: "groq", model, id: `groq:${model}` };
+    }
+    if (prefix === "cf" || prefix === "workers-ai" || prefix === "cloudflare") {
+      return { provider: "cf", model, id: `cf:${model}` };
+    }
+    return null;
+  }
+
+  if (value.startsWith("@cf/")) {
+    return { provider: "cf", model: value, id: `cf:${value}` };
+  }
+
+  return { provider: "groq", model: value, id: `groq:${value}` };
+}
+
+/**
+ * Resolves the ordered, deduplicated fallback model chain from env.LLM_MODELS
+ * (comma-separated "provider:model" entries) with privacy-first defaults.
  *
  * @param {Record<string, any>} [env]
- * @returns {string[]}
+ * @returns {Array<{ provider: "groq" | "cf", model: string, id: string }>}
  */
 export function resolveModelChain(env) {
-  const configuredList =
+  const configured =
     typeof env?.LLM_MODELS === "string"
       ? env.LLM_MODELS.split(",")
-          .map((model) => model.trim())
+          .map((entry) => parseModelSpec(entry))
           .filter(Boolean)
       : [];
 
-  const singleModel = typeof env?.LLM_MODEL === "string" ? env.LLM_MODEL.trim() : "";
-  const baseList = configuredList.length > 0 ? configuredList : [...DEFAULT_LLM_MODELS];
-  const combined =
-    singleModel && baseList[0] !== singleModel ? [singleModel, ...baseList] : baseList;
+  const baseList =
+    configured.length > 0
+      ? configured
+      : DEFAULT_LLM_MODELS.map((entry) => parseModelSpec(entry)).filter(Boolean);
 
   const deduped = [];
   const seen = new Set();
-  for (const model of combined) {
-    if (!seen.has(model)) {
-      seen.add(model);
-      deduped.push(model);
+  for (const spec of baseList) {
+    if (!seen.has(spec.id)) {
+      seen.add(spec.id);
+      deduped.push(spec);
     }
   }
 
@@ -66,15 +100,20 @@ export class LlmError extends Error {
 }
 
 /**
- * Converts stored chat_history entries into Gemini API `contents` format.
- * Supports both `{ user, assistant }` turn pairs and `{ role, content }` items.
+ * Converts system prompt, stored chat_history, and the current user message
+ * into OpenAI-compatible `{ role, content }` messages shared by Groq and Workers AI.
  *
+ * @param {string} systemPrompt
  * @param {Array<Record<string, unknown>>} chatHistory
  * @param {string} userMessage
- * @returns {Array<{ role: "user" | "model", parts: Array<{ text: string }> }>}
+ * @returns {Array<{ role: "system" | "user" | "assistant", content: string }>}
  */
-export function buildGeminiContents(chatHistory, userMessage) {
-  const contents = [];
+export function buildMessages(systemPrompt, chatHistory, userMessage) {
+  const messages = [];
+
+  if (typeof systemPrompt === "string" && systemPrompt.trim()) {
+    messages.push({ role: "system", content: systemPrompt });
+  }
 
   if (Array.isArray(chatHistory)) {
     for (const item of chatHistory) {
@@ -84,84 +123,86 @@ export function buildGeminiContents(chatHistory, userMessage) {
 
       if (typeof item.user === "string" || typeof item.assistant === "string") {
         if (typeof item.user === "string" && item.user.trim()) {
-          contents.push({ role: "user", parts: [{ text: item.user }] });
+          messages.push({ role: "user", content: item.user });
         }
         if (typeof item.assistant === "string" && item.assistant.trim()) {
-          contents.push({ role: "model", parts: [{ text: item.assistant }] });
+          messages.push({ role: "assistant", content: item.assistant });
         }
         continue;
       }
 
       if (typeof item.content === "string" && item.content.trim()) {
-        const role = item.role === "assistant" || item.role === "model" ? "model" : "user";
-        contents.push({ role, parts: [{ text: item.content }] });
+        const role = item.role === "assistant" || item.role === "model" ? "assistant" : "user";
+        messages.push({ role, content: item.content });
       }
     }
   }
 
-  contents.push({
+  messages.push({
     role: "user",
-    parts: [{ text: String(userMessage ?? "").trim() }],
+    content: String(userMessage ?? "").trim(),
   });
 
-  return contents;
+  return messages;
 }
 
-function buildPayloadForModel(model, systemPrompt, chatHistory, userMessage) {
-  const contents = buildGeminiContents(chatHistory, userMessage);
+function stripReasoningTags(text) {
+  return String(text ?? "")
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+}
 
-  // Gemma models on v1beta reject `system_instruction` with HTTP 400; inline it into the first user turn.
-  if (model.toLowerCase().startsWith("gemma") && systemPrompt) {
-    const inlinedContents = contents.map((turn, idx) => {
-      if (idx === 0 && turn.role === "user") {
-        const originalText = turn.parts.map((part) => part.text).join("\n");
-        return {
-          role: "user",
-          parts: [{ text: `System Instructions:\n${systemPrompt}\n\n---\n\n${originalText}` }],
-        };
-      }
-      return turn;
-    });
-
-    return { contents: inlinedContents };
+function extractGroqText(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content === "string") {
+    return stripReasoningTags(content);
   }
-
-  return {
-    system_instruction: {
-      parts: [{ text: systemPrompt }],
-    },
-    contents,
-  };
-}
-
-function stripThoughtTags(text) {
-  return text.replace(/<thought>[\s\S]*?<\/thought>/gi, "").trim();
-}
-
-function extractCandidateText(data) {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) {
-    return "";
+  if (Array.isArray(content)) {
+    return stripReasoningTags(
+      content
+        .map((part) => (typeof part?.text === "string" ? part.text : ""))
+        .join(""),
+    );
   }
-  const combined = parts
-    .filter((part) => !part?.thought && typeof part?.text === "string")
-    .map((part) => part.text)
-    .join("");
-  return stripThoughtTags(combined);
+  return "";
 }
 
-async function requestModel(apiKey, model, payload, timeoutMs) {
-  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+function extractWorkersAiText(result) {
+  if (typeof result === "string") {
+    return stripReasoningTags(result);
+  }
+  if (typeof result?.response === "string") {
+    return stripReasoningTags(result.response);
+  }
+  const choiceText = result?.choices?.[0]?.message?.content;
+  if (typeof choiceText === "string") {
+    return stripReasoningTags(choiceText);
+  }
+  return "";
+}
+
+async function requestGroq(apiKey, model, messages, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  const payload = {
+    model,
+    messages,
+  };
+
+  if (model.toLowerCase().includes("gpt-oss")) {
+    payload.reasoning_effort = "medium";
+    payload.include_reasoning = false;
+  }
+
   let response;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(GROQ_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -186,45 +227,69 @@ async function requestModel(apiKey, model, payload, timeoutMs) {
   }
 
   if (!response.ok) {
-    const apiMessage = data?.error?.message || `HTTP ${response.status}`;
-
     if (response.status === 401 || response.status === 403) {
-      throw new LlmError(
-        `Gemini auth/permission error (${response.status}): ${apiMessage}`,
-        `Error: Gemini rejected the API key or access (${response.status}). Check LLM_API_KEY.`,
-      );
+      return {
+        ok: false,
+        skipProvider: true,
+        reason: `auth error (${response.status})`,
+      };
     }
 
-    if (response.status === 400) {
-      throw new LlmError(
-        `Gemini bad request (400, model=${model}): ${apiMessage}`,
-        `Error: Gemini rejected the request (400 on ${model}).`,
-      );
+    if (FALLBACK_STATUSES.has(response.status) || response.status === 400) {
+      const apiMessage = data?.error?.message ? `: ${data.error.message}` : "";
+      return { ok: false, reason: `${response.status}${apiMessage}`.slice(0, 120) };
     }
 
-    if (FALLBACK_STATUSES.has(response.status)) {
-      return { ok: false, reason: String(response.status) };
-    }
-
-    throw new LlmError(
-      `Gemini HTTP ${response.status} (model=${model}): ${apiMessage}`,
-      `Error: Gemini returned HTTP ${response.status} on ${model}.`,
-    );
+    return { ok: false, reason: String(response.status) };
   }
 
-  const replyText = extractCandidateText(data);
+  const replyText = extractGroqText(data);
   if (!replyText) {
-    const emptyReason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || "empty response";
-    return { ok: false, reason: emptyReason };
+    const finishReason = data?.choices?.[0]?.finish_reason || "empty response";
+    return { ok: false, reason: finishReason };
   }
 
   return { ok: true, text: replyText };
 }
 
+async function requestWorkersAi(aiBinding, model, messages, timeoutMs) {
+  let timer;
+  try {
+    const result = await Promise.race([
+      aiBinding.run(model, { messages }),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`timeout (${timeoutMs}ms)`);
+          err.name = "AbortError";
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+
+    const replyText = extractWorkersAiText(result);
+    if (!replyText) {
+      return { ok: false, reason: "empty response" };
+    }
+    return { ok: true, text: replyText };
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      return { ok: false, reason: `timeout (${timeoutMs}ms)` };
+    }
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message.slice(0, 120) : String(error),
+    };
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
- * Calls the Gemini REST API generateContent endpoint via native fetch(),
- * automatically failing over across the configured model chain on transient
- * errors (429, 500-504, 404, timeouts, network errors, or empty responses).
+ * Generates a reply across privacy-first, zero-training providers (GroqCloud and
+ * Cloudflare Workers AI), failing over immediately on errors, rate limits,
+ * missing credentials, timeouts, or empty responses.
  *
  * @param {Record<string, any>} env
  * @param {{
@@ -239,39 +304,63 @@ export async function generateReply(
   env,
   { systemPrompt, chatHistory = [], userMessage, timeoutMs = DEFAULT_TIMEOUT_MS },
 ) {
-  const apiKey = typeof env?.LLM_API_KEY === "string" ? env.LLM_API_KEY.trim() : "";
-  if (!apiKey) {
-    throw new LlmError(
-      "Missing LLM_API_KEY environment secret.",
-      "Error: LLM_API_KEY is not configured in Worker secrets.",
-    );
-  }
-
   const models = resolveModelChain(env);
+  const messages = buildMessages(systemPrompt, chatHistory, userMessage);
+  const groqApiKey = typeof env?.GROQ_API_KEY === "string" ? env.GROQ_API_KEY.trim() : "";
+  const aiBinding = env?.AI && typeof env.AI.run === "function" ? env.AI : null;
+
   const attempts = [];
+  const disabledProviders = new Set();
 
   for (let i = 0; i < models.length; i++) {
-    const model = models[i];
-    const nextModel = models[i + 1] ?? null;
-    const payload = buildPayloadForModel(model, systemPrompt, chatHistory, userMessage);
+    const { provider, model, id } = models[i];
+    const nextSpec = models[i + 1] ?? null;
 
-    const result = await requestModel(apiKey, model, payload, timeoutMs);
-    if (result.ok) {
-      lastModelUsed = model;
-      return { text: result.text, modelUsed: model };
+    if (disabledProviders.has(provider)) {
+      continue;
     }
 
-    attempts.push(`${model}: ${result.reason}`);
-    if (nextModel) {
-      console.warn(`[LLM] ${model} failed (${result.reason}), trying ${nextModel}...`);
+    let result;
+    if (provider === "groq") {
+      if (!groqApiKey) {
+        disabledProviders.add("groq");
+        attempts.push(`${id}: GROQ_API_KEY not set`);
+        console.warn(`[LLM] Skipping Groq models (GROQ_API_KEY not set).`);
+        continue;
+      }
+      result = await requestGroq(groqApiKey, model, messages, timeoutMs);
+    } else if (provider === "cf") {
+      if (!aiBinding) {
+        disabledProviders.add("cf");
+        attempts.push(`${id}: AI binding not configured`);
+        console.warn(`[LLM] Skipping Cloudflare Workers AI models (env.AI binding missing).`);
+        continue;
+      }
+      result = await requestWorkersAi(aiBinding, model, messages, timeoutMs);
     } else {
-      console.error(`[LLM] ${model} failed (${result.reason}); no fallback models left.`);
+      continue;
+    }
+
+    if (result.ok) {
+      lastModelUsed = id;
+      return { text: result.text, modelUsed: id };
+    }
+
+    attempts.push(`${id}: ${result.reason}`);
+    if (result.skipProvider) {
+      disabledProviders.add(provider);
+    }
+
+    if (nextSpec) {
+      console.warn(`[LLM] ${id} failed (${result.reason}), trying next fallback...`);
+    } else {
+      console.error(`[LLM] ${id} failed (${result.reason}); no fallback models left.`);
     }
   }
 
-  const summary = attempts.join("; ");
+  const summary = attempts.length > 0 ? attempts.join("; ") : "no configured providers available";
   throw new LlmError(
-    `All ${models.length} models failed (${summary}).`,
-    `Error: All ${models.length} models failed (${summary}).`,
+    `All LLM providers failed (${summary}).`,
+    `Error: All LLM models failed (${summary}).`,
   );
 }
