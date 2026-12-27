@@ -146,20 +146,26 @@ export function buildMessages(systemPrompt, chatHistory, userMessage) {
   return messages;
 }
 
-function stripReasoningTags(text) {
+function cleanPlainText(text) {
   return String(text ?? "")
     .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*[-*_]{3,}[ \t]*$/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
 function extractGroqText(data) {
   const content = data?.choices?.[0]?.message?.content;
   if (typeof content === "string") {
-    return stripReasoningTags(content);
+    return cleanPlainText(content);
   }
   if (Array.isArray(content)) {
-    return stripReasoningTags(
+    return cleanPlainText(
       content
         .map((part) => (typeof part?.text === "string" ? part.text : ""))
         .join(""),
@@ -170,14 +176,14 @@ function extractGroqText(data) {
 
 function extractWorkersAiText(result) {
   if (typeof result === "string") {
-    return stripReasoningTags(result);
+    return cleanPlainText(result);
   }
   if (typeof result?.response === "string") {
-    return stripReasoningTags(result.response);
+    return cleanPlainText(result.response);
   }
   const choiceText = result?.choices?.[0]?.message?.content;
   if (typeof choiceText === "string") {
-    return stripReasoningTags(choiceText);
+    return cleanPlainText(choiceText);
   }
   return "";
 }
